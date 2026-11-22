@@ -28,6 +28,8 @@ This repository contains custom scripts and plugins for [FileFlows](https://file
 
 Use `python3 Tools/fileflows.py` from this repository. It needs Python 3.8 or later locally and in the container, Docker, and SSH access. It uses the API inside the container through SSH. Set the required `--host SSH_HOST` before the command. Replace `SSH_HOST` with your SSH host name or `user@host`. Defaults: container `fileflows`, API `http://localhost:5000`. Set `--container` and `--base` before the command for another installation.
 
+FileFlows 26.10 and later need the API enabled (Config > API) and a signed request. The tool signs each request with HMAC-SHA256 on the local machine; the token is not sent to the server. Set `FILEFLOWS_API_TOKEN`, or keep the token in a private JSON file `{"api_token": "..."}` with mode 600. The default file is `~/.config/fileflows/SSH_HOST.json`; use `--credentials FILE` for another location. Do not store the token in this repository.
+
 ```sh
 python3 Tools/fileflows.py --host SSH_HOST status
 python3 Tools/fileflows.py --host SSH_HOST wait FILE_UID --timeout 1800

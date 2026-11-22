@@ -2,6 +2,8 @@
 """Use the FileFlows API through SSH and the container's loopback interface."""
 import argparse
 import datetime as dt
+import hashlib
+import hmac
 import json
 import math
 import os
@@ -14,15 +16,17 @@ import tempfile
 import time
 import uuid
 from html import unescape
+from urllib.parse import unquote
 
 BRIDGE = r'''
 import json, sys, urllib.request, urllib.error
 request = json.load(sys.stdin)
-body = request.get('body')
-data = None if body is None else json.dumps(body).encode()
+data = request.get('data')
+data = None if data is None else data.encode()
+headers = dict(request.get('headers') or {})
+headers['Content-Type'] = 'application/json'
 url = request['base'].rstrip('/') + request['path']
-req = urllib.request.Request(url, data=data, method=request['method'],
-                             headers={'Content-Type': 'application/json'})
+req = urllib.request.Request(url, data=data, method=request['method'], headers=headers)
 try:
     with urllib.request.urlopen(req, timeout=request.get('timeout', 60)) as response:
         text = response.read().decode('utf-8', errors='replace')
@@ -112,18 +116,44 @@ def redact(text, html=True):
     return '\n'.join(lines)
 
 
+
+def load_api_token(args):
+    token = os.environ.get('FILEFLOWS_API_TOKEN')
+    if token:
+        return token
+    path = Path(args.credentials or Path.home() / '.config' / 'fileflows' / (args.host + '.json')).expanduser()
+    if not path.is_file():
+        return None
+    if path.stat().st_mode & 0o077:
+        raise SystemExit(f'{path} must not be readable by other users (chmod 600)')
+    return json.loads(path.read_text()).get('api_token')
+
 class FileFlows:
-    def __init__(self, host, container='fileflows', base='http://localhost:5000', backup_dir=None):
+    def __init__(self, host, container='fileflows', base='http://localhost:5000', backup_dir=None,
+                 api_token=None):
         if host.startswith('-') or not re.fullmatch(r'[\w.@:-]+', host):
             raise ValueError('Invalid SSH host')
         if not re.fullmatch(r'[\w.-]+', container):
             raise ValueError('Invalid container name')
         self.host, self.container, self.base = host, container, base
         self.backup_dir = Path(backup_dir or Path.home() / '.cache' / 'fileflows' / 'backups')
+        self.api_token = api_token
+
+    def signed_headers(self, method, path, data):
+        """Sign a request as FileFlows 26.10+ requires. The token stays on this machine."""
+        if not self.api_token:
+            raise RuntimeError('No API token: set FILEFLOWS_API_TOKEN or use --credentials')
+        stamp, nonce = str(int(time.time())), uuid.uuid4().hex
+        body_hash = hashlib.sha256(data.encode()).hexdigest() if data is not None else ''
+        message = ':'.join([method.upper(), unquote(path.split('?', 1)[0]), stamp, nonce, body_hash])
+        signature = hmac.new(self.api_token.encode(), message.encode(), hashlib.sha256).hexdigest()
+        return {'X-Timestamp': stamp, 'X-Nonce': nonce, 'X-Signature': signature}
 
     def api(self, method, path, body=None):
         command = shlex.join(['docker', 'exec', '-i', self.container, 'python3', '-c', BRIDGE])
-        payload = json.dumps({'base': self.base, 'method': method, 'path': path, 'body': body})
+        data = None if body is None else json.dumps(body)
+        payload = json.dumps({'base': self.base, 'method': method, 'path': path, 'data': data,
+                              'headers': self.signed_headers(method, path, data)})
         result = subprocess.run(['ssh', '-o', 'BatchMode=yes', self.host, command],
                                 input=payload, text=True, capture_output=True, timeout=90)
         if result.returncode:
@@ -452,6 +482,8 @@ def main(argv=None):
     parser.add_argument('--container', default='fileflows')
     parser.add_argument('--base', default='http://localhost:5000')
     parser.add_argument('--backup-dir')
+    parser.add_argument('--credentials', help='Private JSON file with api_token. '
+                        'Default: ~/.config/fileflows/HOST.json. FILEFLOWS_API_TOKEN has priority.')
     sub = parser.add_subparsers(dest='command', required=True)
     for name in ['status', 'failed', 'scripts', 'flows', 'mods']:
         sub.add_parser(name)
@@ -522,7 +554,7 @@ def main(argv=None):
     add.add_argument('files', nargs='+')
     add.add_argument('--var', action='append', default=[])
     args = parser.parse_args(argv)
-    client = FileFlows(args.host, args.container, args.base, args.backup_dir)
+    client = FileFlows(args.host, args.container, args.base, args.backup_dir, load_api_token(args))
     if args.command == 'status':
         result = client.api('GET', '/api/status')
     elif args.command == 'diagnose':

@@ -5,7 +5,7 @@ import { FfmpegHelpers } from 'Shared/FfmpegHelpers';
 /**
  * @description Executes the FFmpeg Builder model but guarantees only one video filter option per output stream by merging all upstream filters into a single `-filter:v:N` argument.
  * @author Vincent Courcelle
- * @revision 21
+ * @revision 22
  * @minimumVersion 25.0.0.0
  * @param {('Automatic'|'On'|'Off')} HardwareDecoding Hardware decoding mode. Automatic enables it when QSV filters/encoders are detected. Default: Automatic.
  * @param {bool} KeepModel Keep the builder model variable after executing. Default: false.
@@ -701,7 +701,7 @@ function Script(HardwareDecoding, KeepModel, WriteFullArgumentsToComment, MaxCom
     }
 
     // ===== VALIDATE MODEL =====
-    const model = Variables.FfmpegBuilderModel || Variables.FFmpegBuilderModel;
+    const model = Variables.FfmpegBuilderModel || Variables['FFmpegBuilderModel'];
     if (!model) {
         Logger.ELog('FFmpeg Builder model not found. Place this node after "FFmpeg Builder: Start".');
         return -1;
@@ -1347,7 +1347,7 @@ function Script(HardwareDecoding, KeepModel, WriteFullArgumentsToComment, MaxCom
                     sizePlan.minimum,
                     Math.min(sizePlan.selectedTarget, Math.floor(candidate.score))
                 );
-                Variables.AutoQuality_TargetVMAF = Variables.AutoQuality_Target;
+                Variables['AutoQuality_TargetVMAF'] = Variables.AutoQuality_Target;
                 Variables.AutoQuality_ActualSize = bytes;
                 if (sizePlan.useTags && typeof Flow.AddTags === 'function') {
                     Flow.AddTags([`CRF ${candidate.crf}`, `VMAF ${Math.round(candidate.score)}`]);

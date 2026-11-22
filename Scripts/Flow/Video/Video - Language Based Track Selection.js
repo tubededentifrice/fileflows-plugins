@@ -8,7 +8,7 @@ import { ScriptHelpers } from 'Shared/ScriptHelpers';
  *              Subtitle tracks are reordered: SubtitleSortLanguages (or AdditionalLanguages if unset), then original language, then unknown, then everything else.
  *              Requires "Movie Lookup"/"TV Show Lookup" node to be executed first to set Variables.OriginalLanguage.
  * @author Vincent Courcelle
- * @revision 6
+ * @revision 7
  * @minimumVersion 24.0.0.0
  * @param {string} AdditionalLanguages Comma-separated ISO 639-2/B language codes to keep IN ORDER (e.g., "eng,fra,deu"). Also accepts an array (e.g., ["eng","fra"]). Original language is always kept first.
  * @param {bool} ProcessAudio Apply to audio streams (default: true)
@@ -28,7 +28,7 @@ function Script(
     ReorderTracks,
     SubtitleSortLanguages
 ) {
-    Logger.ILog('Video - Language Based Track Selection.js revision 6 loaded');
+    Logger.ILog('Video - Language Based Track Selection.js revision 7 loaded');
 
     const helpers = new ScriptHelpers();
     const toArray = (v, m) => helpers.toEnumerableArray(v, m);
@@ -219,20 +219,20 @@ function Script(
                     synced;
             }
         } catch (err) {
-            Logger.WLog(`  Failed syncing ${label} order on Variables.vi.VideoInfo: ${err}`);
+            Logger.WLog(`  Failed syncing ${label} order on vi.VideoInfo: ${err}`);
         }
 
         try {
-            if (Variables.video && Variables.video.VideoInfo && Variables.video.VideoInfo[streamListName]) {
+            if (Variables['video'] && Variables['video'].VideoInfo && Variables['video'].VideoInfo[streamListName]) {
                 synced =
                     reorderVideoInfoStreamList(
-                        Variables.video.VideoInfo[streamListName],
+                        Variables['video'].VideoInfo[streamListName],
                         orderedFfmpegStreams,
                         label
                     ) || synced;
             }
         } catch (err) {
-            Logger.WLog(`  Failed syncing ${label} order on Variables.video.VideoInfo: ${err}`);
+            Logger.WLog(`  Failed syncing ${label} order on video.VideoInfo: ${err}`);
         }
 
         return synced;

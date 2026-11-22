@@ -5,7 +5,7 @@ import { FfmpegHelpers } from 'Shared/FfmpegHelpers';
  * @description Automatically determines optimal CRF/quality based on VMAF or SSIM scoring to minimize file size while maintaining visual quality. Uses Netflix's VMAF metric when available, falls back to SSIM.
  * @help Place this node between 'FFmpeg Builder: Start' and 'FFmpeg Builder: Executor'.
  * @author Vincent Courcelle
- * @revision 32
+ * @revision 35
  * @minimumVersion 24.0.0.0
  * @param {int} TargetVMAF Target VMAF score (0 = auto, 93-99 manual). Quality=97, Balanced=95, Compression=93. Default: 95. Override variable key(s): `TargetVMAF`, `AutoQualityPreset`.
  * @param {int} MinCRF Minimum CRF to search (lower = higher quality, larger file). Suggested: 16-20. Default: 18. Override variable key(s): `MinCRF`, `AutoQualityPreset`.
@@ -236,7 +236,7 @@ function Script(
 
     // ===== GET TOOL PATHS =====
     // Use ffmpeg_vmaf variable if set (for VMAF-enabled FFmpeg), otherwise use default
-    const customFfmpeg = Variables['ffmpeg_vmaf'] || Variables.ffmpeg_vmaf;
+    const customFfmpeg = Variables['ffmpeg_vmaf'];
     const ffmpegToolPath = Flow.GetToolPath('ffmpeg');
     const ffmpegPath = customFfmpeg || ffmpegToolPath;
     // Use the main configured FFmpeg for sample encodes so hw filters/encoders are available.
@@ -392,7 +392,7 @@ function Script(
 
     // Fallback: if no filters found in EncodingParameters or model, try Variables.filters (set by Cleaning Filters)
     if (!upstreamVideoFilters) {
-        const cleaningFiltersVar = String(Variables.filters || Variables.video_filters || '').trim();
+        const cleaningFiltersVar = String(Variables.filters || Variables['video_filters'] || '').trim();
         if (cleaningFiltersVar) {
             upstreamVideoFilters = cleaningFiltersVar;
             Variables.AutoQuality_FilterSource = 'variables-filters';
@@ -576,7 +576,7 @@ function Script(
         referenceMode = 'encoded';
     }
     if (adaptiveSize) referenceMode = 'encoded';
-    Variables.AutoQuality_ReferenceModeUsed = referenceMode;
+    Variables['AutoQuality_ReferenceModeUsed'] = referenceMode;
     if (referenceMode !== 'encoded' && referenceMode !== 'source' && referenceMode !== 'filtered-in-metric') {
         referenceMode = 'encoded';
     }
@@ -711,7 +711,7 @@ function Script(
                 Variables.denoiseLevel = maximumDenoise;
                 Variables.qsv_denoise_value = maximumDenoise;
                 Variables.applied_vpp_qsv_filter = upstreamVideoFilters;
-                Variables.applied_denoise_qsv = upstreamVideoFilters;
+                Variables['applied_denoise_qsv'] = upstreamVideoFilters;
                 Variables.applied_denoise = upstreamVideoFilters;
                 Variables.filters = upstreamVideoFilters;
             }
@@ -836,7 +836,7 @@ function Script(
     Variables.AutoQuality_Score = bestScore;
     Variables.AutoQuality_Metric = qualityMetric;
     Variables.AutoQuality_Target = effectiveTarget;
-    Variables.AutoQuality_TargetVMAF = sizePriority ? effectiveTarget : effectiveTargetVMAF; // Keep for backwards compatibility
+    Variables['AutoQuality_TargetVMAF'] = sizePriority ? effectiveTarget : effectiveTargetVMAF; // Keep for backwards compatibility
     Variables.AutoQuality_Validated = true;
     if (adaptiveSize) {
         const sourceBytes = JSON.parse(originalStamp).bytes;
@@ -858,7 +858,7 @@ function Script(
             candidates: candidates
         });
         Variables.AutoQuality_RequestedTarget = requestedTarget;
-        Variables.AutoQuality_TargetVMAF = effectiveTarget;
+        Variables['AutoQuality_TargetVMAF'] = effectiveTarget;
     }
     Variables.AutoQuality_Iterations = iterations;
     Variables.AutoQuality_Results = JSON.stringify(searchResults);
@@ -1315,7 +1315,119 @@ function Script(
             }
         }
 
-        return finalSamples;
+        return replaceDamagedSamples(ffmpegExtract, inputFile, finalSamples, sampleDur);
+    }
+
+    function countDecodedFrames(ffmpegPath, sample) {
+        // Decodes the sample once. Returns -1 when the count cannot be read.
+        const args = ['-hide_banner', '-nostats', '-loglevel', 'error'];
+        if (sample.seekSeconds && sample.seekSeconds > 0) args.push('-ss', String(sample.seekSeconds));
+        args.push('-i', sample.inputFile);
+        // Same window as the encodes and the metric: stream copies can start at an earlier keyframe.
+        args.push('-t', String(sample.durationSeconds));
+        args.push('-map', '0:v:0', '-f', 'null', '-progress', 'pipe:1', '-');
+        const res = executeBatch([{ id: 0, command: ffmpegPath, args: args }], 1)[0];
+        if (!res) return -1;
+        // Damaged streams can end with a non-zero exit code; the progress lines still give the count.
+        const matches = String(res.output || '').match(/frame=\s*(\d+)/g);
+        if (!matches || matches.length === 0) return -1;
+        return parseInt(matches[matches.length - 1].replace(/\D/g, ''), 10);
+    }
+
+    function replaceDamagedSamples(ffmpegPath, inputFile, samples, sampleDur) {
+        // A sample on a damaged part of the source decodes fewer frames than its duration. Its reference
+        // and its encodes are then short as well, and the metric check rejects it. Move such a sample to
+        // a nearby intact position before the quality search; keep it when no intact position is found.
+        const expected = sampleDur * fps;
+        const required = Math.max(1, Math.floor(expected * 0.85));
+        const lastStart = Math.max(0, duration - sampleDur - 1);
+        const pad6 = (n) => ('000000' + String(n)).slice(-6);
+        const result = [];
+        for (let i = 0; i < samples.length; i++) {
+            const sample = samples[i];
+            const frames = countDecodedFrames(ffmpegPath, sample);
+            if (frames < 0 || frames >= required) {
+                result.push(sample);
+                continue;
+            }
+            const start = Math.floor(sample.pos || 0);
+            let replacement = null;
+            const steps = [1, -1, 2, -2, 3, -3];
+            for (let k = 0; k < steps.length && !replacement; k++) {
+                const sec = start + steps[k] * Math.ceil(sampleDur * 2);
+                if (sec < 0 || sec > lastStart) continue;
+                const name = `sample_${pad6(sec)}`;
+                const path = `${Flow.TempPath}/${name}.mkv`;
+                const extract = executeBatch(
+                    [
+                        {
+                            id: 0,
+                            command: ffmpegPath,
+                            args: [
+                                '-hide_banner',
+                                '-loglevel',
+                                'error',
+                                '-nostats',
+                                '-y',
+                                '-ss',
+                                String(sec),
+                                '-i',
+                                inputFile,
+                                '-t',
+                                String(sampleDur),
+                                '-map',
+                                '0:v:0',
+                                '-an',
+                                '-sn',
+                                '-c:v',
+                                'copy',
+                                '-map_chapters',
+                                '-1',
+                                '-map_metadata',
+                                '-1',
+                                path
+                            ]
+                        }
+                    ],
+                    1
+                )[0];
+                if (!extract || extract.exitCode !== 0 || !System.IO.File.Exists(path)) continue;
+                const candidate = {
+                    pos: sec,
+                    inputFile: path,
+                    seekSeconds: 0,
+                    durationSeconds: sampleDur,
+                    isTempSample: true,
+                    key: name
+                };
+                const candidateFrames = countDecodedFrames(ffmpegPath, candidate);
+                if (candidateFrames >= required) {
+                    replacement = candidate;
+                    Logger.WLog(
+                        `Sample at ${start}s decodes ${frames}/${Math.round(expected)} frames (damaged source); ` +
+                            `using ${sec}s instead (${candidateFrames} frames)`
+                    );
+                } else {
+                    try {
+                        System.IO.File.Delete(path);
+                    } catch (e) {}
+                }
+            }
+            if (replacement) {
+                if (sample.isTempSample) {
+                    try {
+                        System.IO.File.Delete(sample.inputFile);
+                    } catch (e) {}
+                }
+                result.push(replacement);
+            } else {
+                Logger.WLog(
+                    `Sample at ${start}s decodes ${frames}/${Math.round(expected)} frames; no intact position near it`
+                );
+                result.push(sample);
+            }
+        }
+        return result;
     }
 
     function analyzeLuminance(ffmpeg, inputFile, positions, _sampleDur) {

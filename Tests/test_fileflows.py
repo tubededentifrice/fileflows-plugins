@@ -1,5 +1,7 @@
 import importlib.util
 import gzip
+import hashlib
+import hmac
 import json
 from pathlib import Path
 import shlex
@@ -278,13 +280,25 @@ Finishing file: Processed'''
     @patch('subprocess.run')
     def test_ssh_quoting_and_json_stdin(self, run):
         run.return_value = subprocess.CompletedProcess([], 0, '{"status":200,"body":[]}', '')
-        self.assertEqual(ff.FileFlows(host='server.example').api('POST', '/api/test', {'name': 'a`$"b'}), [])
+        client = ff.FileFlows(host='server.example', api_token='test-token')
+        self.assertEqual(client.api('POST', '/api/test?x=1', {'name': 'a`$"b'}), [])
         args, kwargs = run.call_args
         self.assertEqual(args[0][:-1], ['ssh', '-o', 'BatchMode=yes', 'server.example'])
         remote = shlex.split(args[0][-1])
         self.assertEqual(remote, ['docker', 'exec', '-i', 'fileflows', 'python3', '-c', ff.BRIDGE])
-        self.assertEqual(json.loads(kwargs['input'])['body']['name'], 'a`$"b')
+        payload = json.loads(kwargs['input'])
+        self.assertEqual(json.loads(payload['data'])['name'], 'a`$"b')
+        self.assertNotIn('test-token', kwargs['input'])
+        headers = payload['headers']
+        message = ':'.join(['POST', '/api/test', headers['X-Timestamp'], headers['X-Nonce'],
+                            hashlib.sha256(payload['data'].encode()).hexdigest()])
+        expected = hmac.new(b'test-token', message.encode(), hashlib.sha256).hexdigest()
+        self.assertEqual(headers['X-Signature'], expected)
         self.assertFalse(kwargs.get('shell', False))
+
+    def test_api_requires_token(self):
+        with self.assertRaises(RuntimeError):
+            ff.FileFlows(host='server.example').signed_headers('GET', '/api/status', None)
 
     def test_private_backup_and_upload_verification(self):
         with tempfile.TemporaryDirectory() as directory:

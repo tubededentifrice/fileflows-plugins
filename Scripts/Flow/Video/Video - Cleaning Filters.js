@@ -4,7 +4,7 @@ import { FfmpegHelpers } from 'Shared/FfmpegHelpers';
 /**
  * @description Apply intelligent video filters based on content type, year, and genre to improve compression while maintaining quality. Retains static HDR color tags.
  * @author Vincent Courcelle
- * @revision 48
+ * @revision 49
  * @param {int} NoiseRetention How much noise/grain to keep (1=aggressive denoise, 10=keep all noise). Lower values = more denoise = better compression. Animation can tolerate lower values. Default: 3. Override variable key(s): `NoiseRetention`, `CleaningFilters.NoiseRetention`.
  * @param {bool} SkipDenoise Skip all denoising filters entirely (overrides NoiseRetention). Override variable key: `SkipDenoise`.
  * @param {bool} AggressiveCompression Enable aggressive compression for old/restored content (stronger denoise, auto-enabled for pre-1990 content). Override variable key: `AggressiveCompression`.
@@ -27,7 +27,7 @@ function Script(
     QsvLookAhead,
     DenoiseMode
 ) {
-    Logger.ILog('Cleaning filters.js revision 48 loaded');
+    Logger.ILog('Cleaning filters.js revision 49 loaded');
 
     const helpers = new ScriptHelpers();
     const ffmpegHelpers = new FfmpegHelpers();
@@ -623,11 +623,11 @@ function Script(
         if (!baseFrames || !decFrames) return { enable: false, reason: 'probe-failed' };
 
         const dropRatio = 1 - decFrames / baseFrames;
-        Variables.mpdecimate_probe_ss = ss;
-        Variables.mpdecimate_probe_seconds = sampleSeconds;
-        Variables.mpdecimate_probe_base_frames = baseFrames;
-        Variables.mpdecimate_probe_dec_frames = decFrames;
-        Variables.mpdecimate_probe_drop_ratio = Math.round(dropRatio * 1000) / 1000;
+        Variables['mpdecimate_probe_ss'] = ss;
+        Variables['mpdecimate_probe_seconds'] = sampleSeconds;
+        Variables['mpdecimate_probe_base_frames'] = baseFrames;
+        Variables['mpdecimate_probe_dec_frames'] = decFrames;
+        Variables['mpdecimate_probe_drop_ratio'] = Math.round(dropRatio * 1000) / 1000;
 
         // Enable when we save a meaningful number of frames (helps compression) without forcing VFR for negligible gains.
         const threshold = year <= 2010 ? 0.05 : 0.08;
@@ -764,7 +764,7 @@ function Script(
     const fileVar = Variables.file;
     const videoMetadata = Variables.VideoMetadata;
     const viVar = Variables.vi;
-    const videoVar = Variables.video;
+    const videoVar = Variables['video'];
 
     const workingFile = (fileVar && fileVar.FullName) || Flow.WorkingFile;
     const filenameYear = extractYearFromFilename(workingFile);
@@ -1013,7 +1013,7 @@ function Script(
     // 3. Bypasses denoise entirely if no significant noise detected and NoiseRetention is high
     // 4. Animation tolerates more aggressive denoise than live-action
     let denoiseLevelBase = denoiseLevel;
-    Variables.denoiseLevel_base = denoiseLevelBase;
+    Variables['denoiseLevel_base'] = denoiseLevelBase;
     Variables.NoiseRetention = NoiseRetention;
 
     let noiseScore = null;
@@ -1179,7 +1179,7 @@ function Script(
     let mpDecimateReason = 'disabled';
     if (skipMpDecimate) {
         enableMpDecimate = false;
-        mpDecimateReason = 'skipped (Variables.SkipMpDecimate=true)';
+        mpDecimateReason = 'skipped (SkipMpDecimate=true)';
     } else if (!mpDecimateAnimationEnabled && !forceMpDecimate) {
         enableMpDecimate = false;
         mpDecimateReason = 'disabled (MpDecimateAnimation=false)';
@@ -1218,9 +1218,9 @@ function Script(
         }
     }
 
-    Variables.mpdecimate_enabled = enableMpDecimate;
-    Variables.mpdecimate_reason = mpDecimateReason;
-    Variables.mpdecimate_filter = mpDecimateFilter;
+    Variables['mpdecimate_enabled'] = enableMpDecimate;
+    Variables['mpdecimate_reason'] = mpDecimateReason;
+    Variables['mpdecimate_filter'] = mpDecimateFilter;
 
     // We'll attach mpdecimate after denoise decisions, but enforce CFR framing up-front when it's enabled.
     if (enableMpDecimate) {
@@ -1334,10 +1334,10 @@ function Script(
                 );
                 return -1;
             }
-            Variables.applied_denoise_cpu = `hqdn3d=${hqdn3dValue}`;
-            Variables.applied_denoise = Variables.applied_denoise_cpu;
-            appliedFiltersSummary.push(Variables.applied_denoise_cpu);
-            appliedFiltersForExecutor.push(Variables.applied_denoise_cpu);
+            Variables['applied_denoise_cpu'] = `hqdn3d=${hqdn3dValue}`;
+            Variables.applied_denoise = Variables['applied_denoise_cpu'];
+            appliedFiltersSummary.push(Variables['applied_denoise_cpu']);
+            appliedFiltersForExecutor.push(Variables['applied_denoise_cpu']);
 
             // DEBAND - Removes color banding (essential for animation)
             if (isAnimation && year <= 2010) {
@@ -1371,9 +1371,9 @@ function Script(
                 );
             }
             hybridCpuFilters.push(`hqdn3d=${hqdn3dValue}`);
-            Variables.applied_denoise_cpu = `hqdn3d=${hqdn3dValue}`;
-            Variables.applied_denoise = Variables.applied_denoise_cpu;
-            appliedFiltersSummary.push(Variables.applied_denoise_cpu);
+            Variables['applied_denoise_cpu'] = `hqdn3d=${hqdn3dValue}`;
+            Variables.applied_denoise = Variables['applied_denoise_cpu'];
+            appliedFiltersSummary.push(Variables['applied_denoise_cpu']);
 
             if (isAnimation && year <= 2010) {
                 let debandParams;
@@ -1437,7 +1437,7 @@ function Script(
                         );
                     }
                 } else {
-                    Variables.applied_denoise_qsv = 'skipped';
+                    Variables['applied_denoise_qsv'] = 'skipped';
                     Variables.applied_vpp_qsv_filter = '';
                     Logger.ILog(`Skipping QSV denoise (DenoiseMode=${denoiseMode})`);
                 }
@@ -1543,10 +1543,10 @@ function Script(
 
                     appliedFiltersForExecutor.push(vppFilter);
 
-                    Variables.applied_denoise_qsv = `vpp_qsv=denoise=${qsvDenoiseValue}`;
+                    Variables['applied_denoise_qsv'] = `vpp_qsv=denoise=${qsvDenoiseValue}`;
                     Variables.qsv_denoise_value = qsvDenoiseValue;
-                    Variables.applied_denoise = Variables.applied_denoise_qsv;
-                    appliedFiltersSummary.push(Variables.applied_denoise_qsv);
+                    Variables.applied_denoise = Variables['applied_denoise_qsv'];
+                    appliedFiltersSummary.push(Variables['applied_denoise_qsv']);
                 }
 
                 // Optional CPU filters in hybrid mode (download frames -> CPU filter -> upload frames)
@@ -1576,21 +1576,21 @@ function Script(
                             appliedFiltersForExecutor.push(`hqdn3d=${hqdn3dValue}`);
                         }
 
-                        Variables.applied_denoise_cpu = `hqdn3d=${hqdn3dValue}`;
-                        appliedFiltersSummary.push(Variables.applied_denoise_cpu);
+                        Variables['applied_denoise_cpu'] = `hqdn3d=${hqdn3dValue}`;
+                        appliedFiltersSummary.push(Variables['applied_denoise_cpu']);
 
                         if (
-                            Variables.applied_denoise_qsv &&
-                            Variables.applied_denoise_qsv.indexOf('vpp_qsv=') === 0 &&
-                            Variables.applied_denoise_cpu &&
-                            Variables.applied_denoise_cpu.indexOf('hqdn3d=') === 0
+                            Variables['applied_denoise_qsv'] &&
+                            Variables['applied_denoise_qsv'].indexOf('vpp_qsv=') === 0 &&
+                            Variables['applied_denoise_cpu'] &&
+                            Variables['applied_denoise_cpu'].indexOf('hqdn3d=') === 0
                         ) {
-                            Variables.applied_denoise = `${Variables.applied_denoise_qsv},${Variables.applied_denoise_cpu}`;
+                            Variables.applied_denoise = `${Variables['applied_denoise_qsv']},${Variables['applied_denoise_cpu']}`;
                         } else if (
-                            Variables.applied_denoise_cpu &&
-                            Variables.applied_denoise_cpu.indexOf('hqdn3d=') === 0
+                            Variables['applied_denoise_cpu'] &&
+                            Variables['applied_denoise_cpu'].indexOf('hqdn3d=') === 0
                         ) {
-                            Variables.applied_denoise = Variables.applied_denoise_cpu;
+                            Variables.applied_denoise = Variables['applied_denoise_cpu'];
                         }
                     }
 
@@ -1717,7 +1717,7 @@ function Script(
             }
         }
     } else {
-        Logger.ILog('Banding fixes skipped (Variables.SkipBandingFix=true)');
+        Logger.ILog('Banding fixes skipped (SkipBandingFix=true)');
     }
 
     if (hybridCpuFilters.length > 0) {
@@ -1743,14 +1743,14 @@ function Script(
             return -1;
         }
         Variables.applied_hybrid_cpu_filters = hybridCpuFilters.join(',');
-        Variables.applied_hybrid_cpu_filters_mode = needUploadBackToHw ? 'hwdownload+hwupload' : 'hwdownload-only';
+        Variables['applied_hybrid_cpu_filters_mode'] = needUploadBackToHw ? 'hwdownload+hwupload' : 'hwdownload-only';
         Logger.ILog(
-            `Attached hybrid CPU filter chain (${Variables.applied_hybrid_cpu_filters_mode}) via ${addedVia}: ${hybrid}`
+            `Attached hybrid CPU filter chain (${Variables['applied_hybrid_cpu_filters_mode']}) via ${addedVia}: ${hybrid}`
         );
         appliedFiltersForExecutor.push(hybrid);
     }
 
-    Variables.video_filters = appliedFiltersSummary.join(',');
+    Variables['video_filters'] = appliedFiltersSummary.join(',');
     const filters = appliedFiltersForExecutor.slice();
     Variables.filters = filters.join(',');
 

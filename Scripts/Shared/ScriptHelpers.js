@@ -3,7 +3,7 @@
  * @uid F17EAED8-5E6F-43A8-88A5-416A2BEB7482
  * @description Common utility functions for FileFlows scripts
  * @author Vincent Courcelle
- * @revision 3
+ * @revision 4
  * @minimumVersion 1.0.0.0
  */
 
@@ -530,7 +530,7 @@ export class ScriptHelpers {
      * @returns {Object} { width, height, duration }
      */
     getVideoMetadata() {
-        const videoVar = Variables.video || {};
+        const videoVar = Variables['video'] || {};
         const viVar = Variables.vi || {};
         const ffmpegModel = Variables.FfmpegBuilderModel || {};
         const videoInfo = viVar.VideoInfo || Variables['vi.VideoInfo'] || ffmpegModel.VideoInfo || {};
