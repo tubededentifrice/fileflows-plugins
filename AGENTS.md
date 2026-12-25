@@ -12,6 +12,7 @@ This is a public, open-source project. All committed files and public reports mu
 - Use generic examples for host names, addresses, paths, user IDs, and settings. Require private connection values as inputs.
 - Keep local settings, backups, logs, and server exports outside the repository. Remove private values before you share reports or test data.
 - Check each change for private data before you commit or publish it.
+- Always commit and push changes to `origin/main` once linting, formatting, tests, and the private-data check pass. Do not leave completed commits unpushed.
 - Use ASD-STE100 Simplified Technical English for user reports, pull requests, and comments.
 
 ## Quality & Consistency
