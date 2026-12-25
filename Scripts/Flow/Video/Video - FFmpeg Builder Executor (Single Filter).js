@@ -5,7 +5,7 @@ import { FfmpegHelpers } from 'Shared/FfmpegHelpers';
 /**
  * @description Executes the FFmpeg Builder model but guarantees only one video filter option per output stream by merging all upstream filters into a single `-filter:v:N` argument.
  * @author Vincent Courcelle
- * @revision 22
+ * @revision 23
  * @minimumVersion 25.0.0.0
  * @param {('Automatic'|'On'|'Off')} HardwareDecoding Hardware decoding mode. Automatic enables it when QSV filters/encoders are detected. Default: Automatic.
  * @param {bool} KeepModel Keep the builder model variable after executing. Default: false.
@@ -968,6 +968,39 @@ function Script(HardwareDecoding, KeepModel, WriteFullArgumentsToComment, MaxCom
         return out;
     }
 
+    function resolveSubtitleCodec(codec, sourceCodec, outputExtension, outIndex) {
+        const current = String(codec || 'copy').trim();
+        const currentLower = current.toLowerCase();
+        const sourceLower = String(sourceCodec || '')
+            .trim()
+            .toLowerCase();
+        const effective = currentLower === 'copy' ? sourceLower : currentLower;
+        const ext = String(outputExtension || '')
+            .trim()
+            .toLowerCase();
+        if (!effective || !ext) return current || 'copy';
+
+        if ((ext === 'mkv' || ext === 'mka' || ext === 'mks') && (effective === 'mov_text' || effective === 'tx3g')) {
+            Logger.WLog(
+                `Subtitle stream s:${outIndex} uses '${effective}', which is unsupported in ${ext}; converting to 'srt'.`
+            );
+            return 'srt';
+        }
+        if ((ext === 'mp4' || ext === 'm4v' || ext === 'mov') && /^(srt|subrip|ass|ssa|webvtt|text)$/.test(effective)) {
+            Logger.WLog(
+                `Subtitle stream s:${outIndex} uses '${effective}', which is unsupported in ${ext}; converting to 'mov_text'.`
+            );
+            return 'mov_text';
+        }
+        if (ext === 'webm' && /^(mov_text|tx3g|srt|subrip|ass|ssa|text)$/.test(effective)) {
+            Logger.WLog(
+                `Subtitle stream s:${outIndex} uses '${effective}', which is unsupported in ${ext}; converting to 'webvtt'.`
+            );
+            return 'webvtt';
+        }
+        return current || 'copy';
+    }
+
     function buildStream(typeChar, stream, outIndex) {
         const filterExpressions = [];
         const filtersFromModel = []
@@ -1013,6 +1046,13 @@ function Script(HardwareDecoding, KeepModel, WriteFullArgumentsToComment, MaxCom
         if (typeChar === 'v' && !ep.length && !ap.length && !filterChain && codec.toLowerCase() === sourceCodec) {
             codec = 'copy';
         }
+        if (typeChar === 's') {
+            if (!ep.length && !ap.length && !filterChain && !codecFromArgs && !bare.codec) {
+                codec = 'copy';
+            }
+            const subSourceCodec = sourceCodec || streamCodec.toLowerCase();
+            codec = resolveSubtitleCodec(codec, subSourceCodec, outExt, outIndex);
+        }
 
         if (filterChain && codec.toLowerCase() === 'copy') {
             const tc = String(typeChar || '')
@@ -1046,7 +1086,7 @@ function Script(HardwareDecoding, KeepModel, WriteFullArgumentsToComment, MaxCom
         return { ok: true, codec, tokens, filterChain };
     }
 
-    function addStreamMetadata(typeChar, stream, outIndex) {
+    function addStreamMetadata(typeChar, stream, outIndex, preserveDisposition) {
         try {
             if (stream.Language)
                 args = args.concat([`-metadata:s:${typeChar}:${outIndex}`, `language=${String(stream.Language)}`]);
@@ -1055,6 +1095,7 @@ function Script(HardwareDecoding, KeepModel, WriteFullArgumentsToComment, MaxCom
             if (stream.Title)
                 args = args.concat([`-metadata:s:${typeChar}:${outIndex}`, `title=${String(stream.Title)}`]);
         } catch (err) {}
+        if (preserveDisposition) return;
         try {
             if (stream.IsDefault === true) args = args.concat([`-disposition:${typeChar}:${outIndex}`, 'default']);
             else if (stream.IsDefault === false) args = args.concat([`-disposition:${typeChar}:${outIndex}`, '0']);
@@ -1101,7 +1142,7 @@ function Script(HardwareDecoding, KeepModel, WriteFullArgumentsToComment, MaxCom
         args = args.concat([`-c:v:${outV}`, built.codec || 'copy']);
         if (built.tokens.length) args = args.concat(built.tokens);
         if (built.filterChain) args = args.concat([`-filter:v:${outV}`, built.filterChain]);
-        addStreamMetadata('v', v, outV);
+        addStreamMetadata('v', v, outV, likelyArtwork);
         outV++;
     }
 

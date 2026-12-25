@@ -460,7 +460,8 @@ A replacement for the standard "FFmpeg Builder: Executor" that fixes a critical 
 - Prevents "only the last filter was applied" bugs.
 - Supports progress reporting in the FileFlows UI.
 - Prevents unscoped video encoder options from breaking attached picture streams (eg `-bf` bleeding into MJPEG cover art).
-- Copies cover-art/attached-picture streams (when unfiltered) instead of re-encoding to avoid ffmpeg decode/probe failures on badly-tagged inputs.
+- Copies cover-art/attached-picture streams (when unfiltered) instead of re-encoding and preserves their `attached_pic` disposition to avoid FFmpeg decode/probe failures and Matroska timestamp warnings.
+- Copies unchanged container-compatible subtitle streams and converts incompatible text subtitle codecs when remuxing (for example `mov_text` to `srt` for MKV, text subtitles to `mov_text` for MP4/MOV, and text subtitles to `webvtt` for WebM).
 - Retries QSV encoder init failures with safer options; optional software fallback for the main video stream (opt-in).
 - Caps AC3/EAC3 output at 5.1 when upstream audio parameters request unsupported 7.1/8-channel output.
 - Writes full FFmpeg command to metadata for auditing.

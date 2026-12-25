@@ -340,7 +340,7 @@ function runExecutor(copy, fail = false, options = {}) {
         video: { Duration: 90 },
         file: { FullName: '/source.mkv', Orig: { FullName: '/original.mkv' } },
         FfmpegBuilderModel: {
-            Extension: 'mkv',
+            Extension: options.extension || 'mkv',
             ForceEncode: true,
             VideoStreams: [
                 {
@@ -352,7 +352,8 @@ function runExecutor(copy, fail = false, options = {}) {
             ],
             AudioStreams: [
                 { Codec: 'aac', Stream: { IndexString: '0:1' }, EncodingParameters: ['aac', '-b:a', '128k'] }
-            ]
+            ],
+            SubtitleStreams: options.subtitles || []
         }
     };
     if (options.secondary) variables.FfmpegBuilderModel.VideoStreams.push(options.secondary);
@@ -694,4 +695,66 @@ test('Two denoise passes survive filter merging and retain source format before 
     assert.equal(h.raiseQsvDenoise(raised, 100, 2), raised);
     assert.ok(raised.indexOf('passthrough=0') < raised.indexOf('cw=1920'));
     assert.equal(h.raiseQsvDenoise('scale_qsv=format=p010le', 100, 2), 'scale_qsv=format=p010le');
+});
+
+test('Executor converts mov_text subtitles to srt for MKV and preserves attached_pic disposition', () => {
+    const { result, calls } = runExecutor(false, false, {
+        extension: 'mkv',
+        secondary: {
+            Codec: 'mjpeg',
+            IsImage: true,
+            IsDefault: false,
+            Stream: { IndexString: '0:6', Codec: 'mjpeg', IsImage: true },
+            EncodingParameters: []
+        },
+        subtitles: [
+            {
+                Codec: 'mov_text',
+                Language: 'eng',
+                IsDefault: true,
+                Stream: { IndexString: '0:3', Codec: 'mov_text' },
+                EncodingParameters: []
+            },
+            {
+                Codec: 'tx3g',
+                Language: 'spa',
+                IsDefault: false,
+                Stream: { IndexString: '0:4', Codec: 'tx3g' },
+                EncodingParameters: []
+            }
+        ]
+    });
+    assert.equal(result, 1);
+    const args = calls[0];
+    assert.equal(args[args.indexOf('-c:v:1') + 1], 'copy');
+    assert.ok(!args.includes('-disposition:v:1'));
+    assert.equal(args[args.indexOf('-c:s:0') + 1], 'srt');
+    assert.equal(args[args.indexOf('-c:s:1') + 1], 'srt');
+});
+
+test('Executor copies compatible unchanged subtitles and converts text subtitles for MP4 and WebM', () => {
+    const mkv = runExecutor(false, false, {
+        extension: 'mkv',
+        subtitles: [
+            { Codec: 'subrip', Stream: { IndexString: '0:2', Codec: 'subrip' }, EncodingParameters: [] },
+            { Codec: 'ass', Stream: { IndexString: '0:3', Codec: 'ass' }, EncodingParameters: ['-c:s:1', 'ass'] }
+        ]
+    });
+    assert.equal(mkv.result, 1);
+    assert.equal(mkv.calls[0][mkv.calls[0].indexOf('-c:s:0') + 1], 'copy');
+    assert.equal(mkv.calls[0][mkv.calls[0].indexOf('-c:s:1') + 1], 'ass');
+
+    const mp4 = runExecutor(false, false, {
+        extension: 'mp4',
+        subtitles: [{ Codec: 'subrip', Stream: { IndexString: '0:2', Codec: 'subrip' }, EncodingParameters: [] }]
+    });
+    assert.equal(mp4.result, 1);
+    assert.equal(mp4.calls[0][mp4.calls[0].indexOf('-c:s:0') + 1], 'mov_text');
+
+    const webm = runExecutor(false, false, {
+        extension: 'webm',
+        subtitles: [{ Codec: 'mov_text', Stream: { IndexString: '0:2', Codec: 'mov_text' }, EncodingParameters: [] }]
+    });
+    assert.equal(webm.result, 1);
+    assert.equal(webm.calls[0][webm.calls[0].indexOf('-c:s:0') + 1], 'webvtt');
 });
