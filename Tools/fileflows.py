@@ -408,8 +408,21 @@ def diagnose_log(log):
     replacement = any('[ERRR]' in line and re.search(r'Failed to move file|Replacement (?:failed|error)', line) for line in lines)
     read_only = any(('[ERRR]' in line or line.startswith('Replacement error:')) and
                     'Read-only file system' in line for line in lines)
-    cause = 'replacement_read_only' if replacement and read_only else 'replacement_failed' if replacement else 'original_retained_quality_floor' if retained else 'quality_size_conflict' if quality else (
-        'qsv_software_frame_conversion' if 'Impossible to convert between the formats supported' in log else 'unknown')
+    agent = re.search(r'\[INFO\] -> Processing Agent: ([^\r\n]+)', log)
+    if replacement:
+        cause = 'replacement_read_only' if read_only else 'replacement_failed'
+    elif retained:
+        cause = 'original_retained_quality_floor'
+    elif re.search(r'\[ERRR\] -> (?:Original source check failed:|Adaptive size encoding requires the original source path)', log):
+        cause = 'original_source_unavailable'
+    elif re.search(r'\[ERRR\] -> (?:(?:VMAF|SSIM) measurement failed for CRF|Stronger denoise reference encoding failed|Not all reference samples could be encoded)', log):
+        cause = 'quality_measurement_failed'
+    elif quality:
+        cause = 'quality_size_conflict'
+    elif 'Impossible to convert between the formats supported' in log:
+        cause = 'qsv_software_frame_conversion'
+    else:
+        cause = 'unknown'
     # Exclude logged FFmpeg stderr metadata, including titles containing 'error'.
     errors = [line for line in lines if '[ERRR]' in line and not re.search(r'->\s+(title|comment)\s*:', line)]
     marker = log.rfind('Auto Quality Results (')
@@ -427,7 +440,8 @@ def diagnose_log(log):
                 for line in lines for m in [re.search(r'\[INFO\].*Encoded size: (\d+) bytes; limit: (\d+) bytes', line)] if m]
     fallbacks = [float(m[1]) for line in lines
                  for m in [re.search(r'\[INFO\].*Size fallback: testing VMAF target ([\d.]+)', line)] if m]
-    return {'cause': cause, 'errors': errors[-8:], 'quality_trials': trials,
+    return {'cause': cause, 'agent': agent[1].strip() if agent else None,
+            'errors': errors[-8:], 'quality_trials': trials,
             'size_attempts': attempts, 'fallback_targets': fallbacks,
             'size_priority': 'prioritizing the size limit; VMAF remains measured' in log,
             'denoise_escalated': 'raising QSV denoise to' in log,

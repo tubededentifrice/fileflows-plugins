@@ -82,6 +82,18 @@ class ToolTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Library file was not found'):
                 client.media_check(UID, [])
 
+    def test_diagnosis_identifies_agent_without_original(self):
+        row = ff.diagnose_log('''[INFO] -> Processing Agent: worker
+[INFO] -> Downloading file: /media/video.mkv
+[ERRR] -> Original source check failed: Error: Source file is missing or empty''')
+        self.assertEqual(row['cause'], 'original_source_unavailable')
+        self.assertEqual(row['agent'], 'worker')
+
+    def test_diagnosis_prefers_measurement_error_over_legacy_size_message(self):
+        error = '[ERRR] -> VMAF measurement failed for CRF 20. Stopping quality search.'
+        for suffix in ('', '\n[ERRR] -> No tested quality value meets VMAF 95 and the size budget.'):
+            self.assertEqual(ff.diagnose_log(error + suffix)['cause'], 'quality_measurement_failed')
+
     def test_diagnosis_separates_quality_failure_and_audio_errors(self):
         log = '''[ERRR] -> [truehd] Lossless check failed
 Auto Quality Results (VMAF)

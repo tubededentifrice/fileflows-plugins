@@ -114,6 +114,7 @@ function runAuto(options = {}) {
         ['/movie.mkv', 'source'],
         ['/original.mkv', 'source']
     ]);
+    if (options.inaccessibleOriginal) files.delete('/original.mkv');
     const calls = [];
     const logs = [];
     const video = {
@@ -146,6 +147,7 @@ function runAuto(options = {}) {
     const variables = {
         FfmpegBuilderModel: { VideoStreams: [video], VideoInfo: info, ForceEncode: !options.alreadyOptimal },
         vi: { VideoInfo: info },
+        AgentName: 'worker',
         file: {
             FullName: '/movie.mkv',
             Size: 100000000,
@@ -526,9 +528,22 @@ test('Adaptive search fails when the quality floor cannot fit', () => {
     assert.equal(variables.AutoQuality_Validated, false);
 });
 
-test('Adaptive search rejects a missing original and failed measurements', () => {
-    assert.equal(runAuto({ minimum: 90, maxSize: 100000000, missingOriginal: true }).result, -1);
-    assert.equal(runAuto({ minimum: 90, maxSize: 100000000, failMetric: true }).result, -1);
+test('Adaptive search stops when the agent has only a working copy', () => {
+    for (const options of [{ missingOriginal: true }, { inaccessibleOriginal: true }]) {
+        const run = runAuto({ minimum: 90, maxSize: 100000000, ...options });
+        assert.equal(run.result, -1);
+        assert.equal(run.variables.AutoQuality_Reason, 'original_source_unavailable');
+        assert.ok(run.logs.some((line) => line.includes('Original source check failed:') && line.includes('worker')));
+        assert.ok(!run.calls.some((args) => args.includes('-i')));
+    }
+});
+
+test('A failed measurement does not report a size conflict', () => {
+    const run = runAuto({ minimum: 90, maxSize: 100000000, failMetric: true });
+    assert.equal(run.result, -1);
+    assert.equal(run.variables.AutoQuality_Reason, 'quality_measurement_failed');
+    assert.ok(run.logs.some((line) => line.includes('measurement failed for CRF')));
+    assert.ok(!run.logs.some((line) => line.includes('No tested quality value meets')));
 });
 
 test('Size retries keep original video inputs and publish only the fitting output', () => {

@@ -5,7 +5,7 @@ import { FfmpegHelpers } from 'Shared/FfmpegHelpers';
  * @description Automatically determines optimal CRF/quality based on VMAF or SSIM scoring to minimize file size while maintaining visual quality. Uses Netflix's VMAF metric when available, falls back to SSIM.
  * @help Place this node between 'FFmpeg Builder: Start' and 'FFmpeg Builder: Executor'.
  * @author Vincent Courcelle
- * @revision 35
+ * @revision 36
  * @minimumVersion 24.0.0.0
  * @param {int} TargetVMAF Target VMAF score (0 = auto, 93-99 manual). Quality=97, Balanced=95, Compression=93. Default: 95. Override variable key(s): `TargetVMAF`, `AutoQualityPreset`.
  * @param {int} MinCRF Minimum CRF to search (lower = higher quality, larger file). Suggested: 16-20. Default: 18. Override variable key(s): `MinCRF`, `AutoQualityPreset`.
@@ -328,18 +328,17 @@ function Script(
 
     let originalStamp = '';
     if (adaptiveSize) {
-        if (!explicitOriginal) {
-            Logger.ELog('Adaptive size encoding requires the original source path.');
-            return -1;
-        }
         try {
+            if (!explicitOriginal) throw new Error('Adaptive size encoding requires the original source path.');
             originalStamp = helpers.fileStamp(originalFile);
             sizeBudget = Math.floor(
                 Math.min(sizeBudget, JSON.parse(originalStamp).bytes * (1 - MinSizeReduction / 100))
             );
             Variables.AutoQuality_SizeBudget = sizeBudget;
         } catch (e) {
-            Logger.ELog('Original source check failed: ' + String(e));
+            Variables.AutoQuality_Reason = 'original_source_unavailable';
+            const agent = Variables['AgentName'] || 'current agent';
+            Logger.ELog(`Original source check failed: ${e} (agent: ${agent}).`);
             return -1;
         }
     }
@@ -769,7 +768,9 @@ function Script(
         Variables.AutoQuality_CRF = 'unchanged';
         Variables.AutoQuality_Reason = measurementFailed ? 'quality_measurement_failed' : 'quality_size_conflict';
         Variables.AutoQuality_Results = JSON.stringify(searchResults);
-        Logger.ELog(`No tested quality value meets ${qualityMetric} ${targetDisplay} and the size budget.`);
+        if (!measurementFailed) {
+            Logger.ELog(`No tested quality value meets ${qualityMetric} ${targetDisplay} and the size budget.`);
+        }
         return -1;
     }
     bestCRF = selected.crf;

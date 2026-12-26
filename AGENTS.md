@@ -402,6 +402,7 @@ Required variables: `Variables['Radarr.Url']`, `Variables['Radarr.ApiKey']`, `Va
 
 - Use `python3 Tools/fileflows.py` for script uploads, flow backups, selected reprocessing, status, and logs. Read the FileFlows Tools section in README first.
 - Supply `--host SSH_HOST` before the command. There is no default SSH host.
+- Run adaptive encoding and Safe Replace Original only on agents with direct access to the same original file. Check the library filters on each agent.
 - Use `diagnose` for retained failure logs and `media-check` for source decode tests. Compare FFmpeg builds and decoder thread counts before attributing diagnostics to file damage.
 - Read all `idet` summaries: FFmpeg can print an empty summary before the populated result. Keep field flags equal in samples and final encodes.
 - Use an extract test flow that keeps original media before reprocessing library files. `Tools/qsv_benchmark.py` supplies reusable QSV extract tests and quality measurements.
